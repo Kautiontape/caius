@@ -27,11 +27,19 @@ const INDENT = '    '; // matches DEFAULT_CONFIG.indent.tab_width
 const ID_OPEN = '\uE000';
 const ID_CLOSE = '\uE001';
 const ID_MARK = new RegExp(`${ID_OPEN}([^${ID_CLOSE}]*)${ID_CLOSE}`, 'g');
+// Marks a list item inside an Important block; becomes a trailing `!!!` token on its line.
+const CRIT = '\uE002';
 
 export interface MarkdownWithIds {
   markdown: string;
   /** 0-based markdown line → the `data-list-item-id` of the `<li>` that produced it. */
   itemIds: Map<number, string>;
+  /**
+   * 0-based lines of tasks inside an Important block (`<aside class="admonition important">`).
+   * Each of those lines also ends in a `!!!` token in `markdown`, so the parser sees tier 3;
+   * nothing is ever written back to the note.
+   */
+  critical: Set<number>;
 }
 
 export function htmlToMarkdown(html: string, states: StateSymbols = DEFAULT_STATE_SYMBOLS): string {
@@ -41,12 +49,18 @@ export function htmlToMarkdown(html: string, states: StateSymbols = DEFAULT_STAT
 export function htmlToMarkdownWithIds(html: string, states: StateSymbols = DEFAULT_STATE_SYMBOLS): MarkdownWithIds {
   const raw = convert(html, states);
   const itemIds = new Map<number, string>();
+  const critical = new Set<number>();
   const lines = raw.split('\n').map((line, i) => {
     const m = new RegExp(ID_MARK.source).exec(line);
     if (m?.[1]) itemIds.set(i, m[1]);
-    return line.replace(ID_MARK, '');
+    let out = line.replace(ID_MARK, '');
+    if (out.includes(CRIT)) {
+      critical.add(i);
+      out = out.replace(CRIT, '').replace(/(?:\s+!{1,3})?\s*$/, ' !!!');
+    }
+    return out;
   });
-  return { markdown: lines.join('\n'), itemIds };
+  return { markdown: lines.join('\n'), itemIds, critical };
 }
 
 function convert(html: string, states: StateSymbols): string {
@@ -76,7 +90,7 @@ function convert(html: string, states: StateSymbols): string {
       }
       const id = li.getAttribute('data-list-item-id');
       const mark = id ? `${ID_OPEN}${id}${ID_CLOSE}` : '';
-      return `${prefix}${mark}${body}\n`;
+      return `${prefix}${mark}${inImportantBlock(li) ? CRIT : ''}${body}\n`;
     },
   });
 
@@ -95,6 +109,16 @@ function ownCheckboxChecked(li: HTMLElement): boolean {
     if (child.nodeName !== 'LABEL') continue;
     const input = child.querySelector('input[type=checkbox]');
     return input?.hasAttribute('checked') ?? false;
+  }
+  return false;
+}
+
+/** Inside an Important admonition block (Trilium's `aside.admonition.important`). */
+function inImportantBlock(li: HTMLElement): boolean {
+  for (let n = li.parentNode as HTMLElement | null; n; n = n.parentNode as HTMLElement | null) {
+    if (n.nodeName !== 'ASIDE') continue;
+    const classes = (n.getAttribute('class') ?? '').split(/\s+/);
+    if (classes.includes('admonition') && classes.includes('important')) return true;
   }
   return false;
 }

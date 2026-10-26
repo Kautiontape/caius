@@ -12,9 +12,16 @@
 import type { VaultDoc } from '@caius/index';
 import { label, type Etapi, type EtapiNote } from './etapi.js';
 import { htmlToMarkdownWithIds, DEFAULT_STATE_SYMBOLS, type StateSymbols } from './markdown.js';
+import { neutralizeSuggested } from './sections.js';
 
 export interface TriliumDoc extends VaultDoc {
   noteId: string;
+  /** `text` is what the scanner sees: Suggested items have no checkbox, so they stay out of the funnel. */
+  fullText: string;
+  /** 0-based lines of task lines under the Suggested heading. */
+  suggested: Set<number>;
+  /** 0-based lines of tasks inside an Important block (they end in `!!!` in the text). */
+  critical: Set<number>;
   /** 0-based line of `text` → the Trilium `data-list-item-id` of the `<li>` it came from. */
   itemIds: Map<number, string>;
 }
@@ -103,11 +110,26 @@ export async function loadJournal(api: Etapi): Promise<JournalLoad> {
   }
 
   const docs = await mapLimit(wanted, CONCURRENCY, async ({ note, path }): Promise<TriliumDoc> => {
-    const { markdown, itemIds } = htmlToMarkdownWithIds(await api.content(note.noteId), states);
-    return { path, noteId: note.noteId, text: markdown, itemIds, mtime: Date.parse(note.utcDateModified) || 0 };
+    return buildDoc(note, path, await api.content(note.noteId), states);
   });
   docs.sort((a, b) => a.path.localeCompare(b.path));
   return { docs, calendarRootId: root.noteId, skipped };
+}
+
+/** One note's HTML as a document: scanner text, full text, item ids, critical and Suggested lines. */
+export function buildDoc(note: EtapiNote, path: string, html: string, states: StateSymbols): TriliumDoc {
+  const { markdown, itemIds, critical } = htmlToMarkdownWithIds(html, states);
+  const { text, suggested } = neutralizeSuggested(markdown);
+  return {
+    path,
+    noteId: note.noteId,
+    text,
+    fullText: markdown,
+    suggested,
+    critical,
+    itemIds,
+    mtime: Date.parse(note.utcDateModified) || 0,
+  };
 }
 
 function safeName(title: string): string {

@@ -1,6 +1,7 @@
-// Minimal ETAPI client: search, note metadata, note content, and two writes used
-// only by `forward`: putContent (raw HTML, stored as-is) and calendarDay (which
-// creates the day note from the Journal template if it's missing). The token
+// Minimal ETAPI client: search, note metadata, note content, and the writes used
+// by the planning commands: putContent (raw HTML, stored as-is), the calendar
+// endpoints (which create the day, week or month note from the Journal template
+// if it's missing) and addLabel. The token
 // travels only in the Authorization header.
 
 export interface EtapiAttribute {
@@ -30,8 +31,24 @@ export interface Etapi {
   calendarDay(date: string): Promise<EtapiNote>;
 }
 
-export function etapiClient(baseUrl: string, token: string): Etapi {
-  const root = `${baseUrl.replace(/\/+$/, '')}/etapi`;
+/** The planning commands also create period notes and add labels. */
+export interface PlanEtapi extends Etapi {
+  /** The week note for YYYY-Www; Trilium creates it if it doesn't exist yet. */
+  calendarWeek(week: string): Promise<EtapiNote>;
+  /** The month note for YYYY-MM; Trilium creates it if it doesn't exist yet. */
+  calendarMonth(month: string): Promise<EtapiNote>;
+  /** Add a (possibly repeated) label to a note. */
+  addLabel(noteId: string, name: string, value: string): Promise<void>;
+}
+
+/** `http://localhost:8080` and `https://host` both work; a bare host gets https. */
+export function normalizeBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+export function etapiClient(baseUrl: string, token: string): PlanEtapi {
+  const root = `${normalizeBaseUrl(baseUrl)}/etapi`;
   const get = async (path: string): Promise<Response> => {
     const res = await fetch(`${root}${path}`, { headers: { Authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(`ETAPI ${path.split('?')[0]}: HTTP ${res.status}`);
@@ -61,6 +78,20 @@ export function etapiClient(baseUrl: string, token: string): Etapi {
     },
     async calendarDay(date) {
       return (await (await get(`/calendar/days/${encodeURIComponent(date)}`)).json()) as EtapiNote;
+    },
+    async calendarWeek(week) {
+      return (await (await get(`/calendar/weeks/${encodeURIComponent(week)}`)).json()) as EtapiNote;
+    },
+    async calendarMonth(month) {
+      return (await (await get(`/calendar/months/${encodeURIComponent(month)}`)).json()) as EtapiNote;
+    },
+    async addLabel(noteId, name, value) {
+      const res = await fetch(`${root}/attributes`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ noteId, type: 'label', name, value, isInheritable: false }),
+      });
+      if (!res.ok) throw new Error(`ETAPI POST /attributes: HTTP ${res.status}`);
     },
   };
 }
