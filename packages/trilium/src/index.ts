@@ -11,3 +11,5 @@ export { htmlToMarkdownWithIds } from './markdown.js';
 export type { MarkdownWithIds } from './markdown.js';
 export { dayLabel, inspectItem, markRescheduled, insertCopy, hasCopy, newListItemId } from './forward-html.js';
 export type { ItemProblem, MarkOptions, CopyOptions } from './forward-html.js';
+export { forwardTasks } from './forward.js';
+export type { ForwardRequest, ForwardResult, ForwardOptions, NoteChange, SkipReason } from './forward.js';

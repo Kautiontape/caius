@@ -1,5 +1,7 @@
-// Minimal read-only ETAPI client: search, note metadata, note content. Nothing
-// here can write. The token travels only in the Authorization header.
+// Minimal ETAPI client: search, note metadata, note content, and two writes used
+// only by `forward`: putContent (raw HTML, stored as-is) and calendarDay (which
+// creates the day note from the Journal template if it's missing). The token
+// travels only in the Authorization header.
 
 export interface EtapiAttribute {
   type: 'label' | 'relation';
@@ -22,6 +24,10 @@ export interface Etapi {
   search(query: string, ancestorNoteId?: string): Promise<EtapiNote[]>;
   note(noteId: string): Promise<EtapiNote>;
   content(noteId: string): Promise<string>;
+  /** Replace a note's content with raw HTML (no markdown conversion). */
+  putContent(noteId: string, html: string): Promise<void>;
+  /** The day note for YYYY-MM-DD; Trilium creates it if it doesn't exist yet. */
+  calendarDay(date: string): Promise<EtapiNote>;
 }
 
 export function etapiClient(baseUrl: string, token: string): Etapi {
@@ -43,6 +49,18 @@ export function etapiClient(baseUrl: string, token: string): Etapi {
     },
     async content(noteId) {
       return (await get(`/notes/${encodeURIComponent(noteId)}/content`)).text();
+    },
+    async putContent(noteId, html) {
+      const path = `/notes/${encodeURIComponent(noteId)}/content`;
+      const res = await fetch(`${root}${path}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/html; charset=utf-8' },
+        body: html,
+      });
+      if (!res.ok) throw new Error(`ETAPI PUT /notes/:id/content: HTTP ${res.status}`);
+    },
+    async calendarDay(date) {
+      return (await (await get(`/calendar/days/${encodeURIComponent(date)}`)).json()) as EtapiNote;
     },
   };
 }
