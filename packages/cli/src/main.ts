@@ -3,7 +3,7 @@
 
 import { resolve } from 'node:path';
 import { serveCaius } from '@caius/api';
-import { parseArgs, runScan } from './cli.js';
+import { parseArgs, runScan, runTriliumScan } from './cli.js';
 
 const parsed = parseArgs(process.argv.slice(2));
 if ('error' in parsed) {
@@ -13,6 +13,10 @@ if ('error' in parsed) {
 
 if (parsed.command === 'scan') {
   const { output, exitCode } = runScan({ vault: parsed.vault, db: parsed.db });
+  console.log(output);
+  process.exit(exitCode);
+} else if (parsed.command === 'scan-trilium') {
+  const { output, exitCode } = await runTriliumScan(parsed, process.env.TRILIUM_ETAPI_TOKEN);
   console.log(output);
   process.exit(exitCode);
 } else {

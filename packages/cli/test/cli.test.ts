@@ -58,3 +58,16 @@ describe('runScan', () => {
     expect(output.toLowerCase()).toContain('not found');
   });
 });
+
+describe('parseArgs — scan-trilium', () => {
+  it('takes a URL and an optional --db', () => {
+    expect(parseArgs(['scan-trilium', 'https://t.example', '--db', 't.db'])).toEqual({
+      command: 'scan-trilium',
+      url: 'https://t.example',
+      db: 't.db',
+    });
+  });
+  it('requires a URL', () => {
+    expect(parseArgs(['scan-trilium'])).toHaveProperty('error');
+  });
+});
