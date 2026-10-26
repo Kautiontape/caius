@@ -12,7 +12,11 @@ import {
   forwardTasks,
   loadJournal,
   openTasks,
+  readPlan,
+  suggestedTasks,
+  PERIODS,
   TRILIUM_CONFIG,
+  type PeriodKind,
   type Etapi,
   type ForwardRequest,
   type ForwardResult,
@@ -48,6 +52,13 @@ export interface TriliumForwardArgs {
   html: boolean;
 }
 
+export interface TriliumDayArgs {
+  command: 'day';
+  url: string;
+  period: PeriodKind;
+  key: string;
+}
+
 export interface ServeArgs {
   command: 'serve';
   vault: string;
@@ -62,20 +73,22 @@ const DEFAULT_DB = 'caius.db';
 const DEFAULT_PORT = 7777;
 const USAGE =
   'usage: caius scan <vault> [--db <path>]  |  caius scan-trilium <url> [--db <path>]  |  caius open-trilium <url>  |  ' +
+  'caius day <url> (--date YYYY-MM-DD | --week YYYY-Www | --month YYYY-MM)  |  ' +
   'caius forward <url> (--note <id> --item <listItemId> --to YYYY-MM-DD | --batch <file|->) [--dry-run [--html]]  |  caius serve <vault> [--port <n>]';
 
 const FORWARD_USAGE = 'forward needs --note <id> --item <listItemId> --to YYYY-MM-DD, or --batch <file|->';
 
 export function parseArgs(
   argv: string[],
-): ScanArgs | TriliumScanArgs | TriliumOpenArgs | TriliumForwardArgs | ServeArgs | ParseError {
+): ScanArgs | TriliumScanArgs | TriliumOpenArgs | TriliumForwardArgs | TriliumDayArgs | ServeArgs | ParseError {
   const [command, ...rest] = argv;
   if (!command) return { error: USAGE };
-  const commands = ['scan', 'scan-trilium', 'open-trilium', 'forward', 'serve'];
+  const commands = ['scan', 'scan-trilium', 'open-trilium', 'day', 'forward', 'serve'];
   if (!commands.includes(command)) {
     return { error: `unknown command "${command}" (expected: ${commands.join(' | ')})` };
   }
   if (command === 'forward') return parseForward(rest);
+  if (command === 'day') return parseDay(rest);
 
   let vault: string | undefined;
   let db = DEFAULT_DB;
@@ -102,6 +115,34 @@ export function parseArgs(
   }
   if (!vault) return { error: `${command} requires a vault path` };
   return command === 'scan' ? { command: 'scan', vault, db } : { command: 'serve', vault, port };
+}
+
+/** The period flag shared by `day` and `add`: exactly one of --date, --week, --month. */
+export function periodFromFlags(v: { date?: string; week?: string; month?: string }): { period: PeriodKind; key: string } | ParseError {
+  const given = (['day', 'week', 'month'] as const).filter((p) => v[{ day: 'date', week: 'week', month: 'month' }[p] as 'date'] !== undefined);
+  if (given.length !== 1) return { error: 'give exactly one of --date YYYY-MM-DD, --week YYYY-Www, --month YYYY-MM' };
+  const period = given[0]!;
+  const key = v[{ day: 'date', week: 'week', month: 'month' }[period] as 'date']!;
+  if (!PERIODS[period].pattern.test(key)) return { error: `--${period === 'day' ? 'date' : period} must be ${PERIODS[period].shape}` };
+  return { period, key };
+}
+
+function parseDay(rest: string[]): TriliumDayArgs | ParseError {
+  let url: string | undefined;
+  const v: { date?: string; week?: string; month?: string } = {};
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === '--date' || a === '--week' || a === '--month') {
+      const val = rest[++i];
+      if (!val) return { error: `${a} requires a value` };
+      v[a.slice(2) as 'date'] = val;
+    } else if (!url && !a.startsWith('--')) url = a;
+    else return { error: `unexpected argument "${a}"` };
+  }
+  if (!url) return { error: 'day requires a Trilium URL' };
+  const p = periodFromFlags(v);
+  if ('error' in p) return p;
+  return { command: 'day', url, ...p };
 }
 
 function parseForward(rest: string[]): TriliumForwardArgs | ParseError {
@@ -187,8 +228,20 @@ export async function runTriliumOpen(
   if (!api && !token) return { output: 'TRILIUM_ETAPI_TOKEN is not set', exitCode: 2 };
   const load = await loadJournal(api ?? etapiClient(args.url, token!));
   const result = scanDocs(load.docs, TRILIUM_CONFIG, now);
-  const output = { scanned: now.toISOString(), tasks: openTasks(load.docs, result) };
+  const output = { scanned: now.toISOString(), tasks: openTasks(load.docs, result), suggested: suggestedTasks(load.docs, now) };
   return { output: JSON.stringify(output, null, 2), exitCode: 0 };
+}
+
+/** One day, week or month note as a plan (JSON). Read-only; a missing note gives `noteId: null`. */
+export async function runTriliumDay(
+  args: Pick<TriliumDayArgs, 'url' | 'period' | 'key'>,
+  token: string | undefined,
+  now: Date = new Date(),
+  api?: Etapi,
+): Promise<{ output: string; exitCode: number }> {
+  if (!api && !token) return { output: 'TRILIUM_ETAPI_TOKEN is not set', exitCode: 2 };
+  const view = await readPlan(api ?? etapiClient(args.url, token!), args.period, args.key, now);
+  return { output: JSON.stringify(view, null, 2), exitCode: 0 };
 }
 
 /** What differs between two HTML strings: the tags/text between their common head and tail. */
