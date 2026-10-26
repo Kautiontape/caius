@@ -13,11 +13,20 @@ import {
   loadJournal,
   openTasks,
   readPlan,
+  addTasks,
+  acceptTasks,
+  dismissTasks,
+  setStates,
+  type AddRequest,
+  type AcceptRequest,
+  type ItemRequest,
+  type StateAction,
   suggestedTasks,
   PERIODS,
   TRILIUM_CONFIG,
   type PeriodKind,
   type Etapi,
+  type PlanEtapi,
   type ForwardRequest,
   type ForwardResult,
 } from '@caius/trilium';
@@ -59,6 +68,19 @@ export interface TriliumDayArgs {
   key: string;
 }
 
+export type PlanWriteCommand = 'add' | 'accept' | 'dismiss' | 'done' | 'start' | 'drop';
+
+export interface TriliumPlanWriteArgs {
+  command: PlanWriteCommand;
+  url: string;
+  /** One request from the flags; null when --batch is used. */
+  item: AddRequest | AcceptRequest | ItemRequest | null;
+  /** File path, or '-' for stdin, holding a JSON list of requests. */
+  batch: string | null;
+  dryRun: boolean;
+  html: boolean;
+}
+
 export interface ServeArgs {
   command: 'serve';
   vault: string;
@@ -74,21 +96,26 @@ const DEFAULT_PORT = 7777;
 const USAGE =
   'usage: caius scan <vault> [--db <path>]  |  caius scan-trilium <url> [--db <path>]  |  caius open-trilium <url>  |  ' +
   'caius day <url> (--date YYYY-MM-DD | --week YYYY-Www | --month YYYY-MM)  |  ' +
+  'caius add <url> (--date D | --week W | --month M) (--section NAME | --critical | --suggested) --text TEXT [--source KEY_OR_URL] [--est 30m]  |  ' +
+  'caius accept <url> --note N --item I (--section NAME | --critical) [--position K]  |  caius dismiss <url> --note N --item I  |  ' +
+  'caius done|start <url> --note N --item I  |  caius drop <url> --note N --item I --reason TEXT  (all: [--batch <file|->] [--dry-run [--html]])  |  ' +
   'caius forward <url> (--note <id> --item <listItemId> --to YYYY-MM-DD | --batch <file|->) [--dry-run [--html]]  |  caius serve <vault> [--port <n>]';
 
 const FORWARD_USAGE = 'forward needs --note <id> --item <listItemId> --to YYYY-MM-DD, or --batch <file|->';
 
 export function parseArgs(
   argv: string[],
-): ScanArgs | TriliumScanArgs | TriliumOpenArgs | TriliumForwardArgs | TriliumDayArgs | ServeArgs | ParseError {
+): ScanArgs | TriliumScanArgs | TriliumOpenArgs | TriliumForwardArgs | TriliumDayArgs | TriliumPlanWriteArgs | ServeArgs | ParseError {
   const [command, ...rest] = argv;
   if (!command) return { error: USAGE };
-  const commands = ['scan', 'scan-trilium', 'open-trilium', 'day', 'forward', 'serve'];
+  const writes = ['add', 'accept', 'dismiss', 'done', 'start', 'drop'];
+  const commands = ['scan', 'scan-trilium', 'open-trilium', 'day', 'forward', ...writes, 'serve'];
   if (!commands.includes(command)) {
     return { error: `unknown command "${command}" (expected: ${commands.join(' | ')})` };
   }
   if (command === 'forward') return parseForward(rest);
   if (command === 'day') return parseDay(rest);
+  if (writes.includes(command)) return parsePlanWrite(command as PlanWriteCommand, rest);
 
   let vault: string | undefined;
   let db = DEFAULT_DB;
@@ -143,6 +170,75 @@ function parseDay(rest: string[]): TriliumDayArgs | ParseError {
   const p = periodFromFlags(v);
   if ('error' in p) return p;
   return { command: 'day', url, ...p };
+}
+
+const PLAN_VALUE_FLAGS: Record<string, string> = {
+  '--note': 'noteId', '--item': 'listItemId', '--date': 'date', '--week': 'week', '--month': 'month', '--section': 'section',
+  '--text': 'text', '--source': 'source', '--est': 'est', '--position': 'position', '--reason': 'reason', '--batch': 'batch',
+};
+const PLAN_BOOL_FLAGS: Record<string, string> = { '--critical': 'critical', '--suggested': 'suggested', '--dry-run': 'dryRun', '--html': 'html' };
+const PLAN_ALLOWED: Record<PlanWriteCommand, string[]> = {
+  add: ['date', 'week', 'month', 'section', 'critical', 'suggested', 'text', 'source', 'est'],
+  accept: ['noteId', 'listItemId', 'section', 'critical', 'position'],
+  dismiss: ['noteId', 'listItemId'],
+  done: ['noteId', 'listItemId'],
+  start: ['noteId', 'listItemId'],
+  drop: ['noteId', 'listItemId', 'reason'],
+};
+
+function parsePlanWrite(command: PlanWriteCommand, rest: string[]): TriliumPlanWriteArgs | ParseError {
+  let url: string | undefined;
+  const v: Record<string, string | boolean> = {};
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (PLAN_VALUE_FLAGS[a]) {
+      const val = rest[++i];
+      if (val === undefined) return { error: `${a} requires a value` };
+      v[PLAN_VALUE_FLAGS[a]!] = val;
+    } else if (PLAN_BOOL_FLAGS[a]) v[PLAN_BOOL_FLAGS[a]!] = true;
+    else if (!url && !a.startsWith('--')) url = a;
+    else return { error: `unexpected argument "${a}"` };
+  }
+  if (!url) return { error: `${command} requires a Trilium URL` };
+  const dryRun = v.dryRun === true;
+  const html = v.html === true;
+  if (html && !dryRun) return { error: '--html only applies with --dry-run' };
+  const fields = Object.keys(v).filter((k) => !['dryRun', 'html', 'batch'].includes(k));
+  if (v.batch !== undefined) {
+    if (fields.length) return { error: '--batch cannot be combined with other request options' };
+    return { command, url, item: null, batch: v.batch as string, dryRun, html };
+  }
+  const bad = fields.find((k) => !PLAN_ALLOWED[command].includes(k));
+  if (bad) return { error: `${command} does not take --${bad === 'noteId' ? 'note' : bad === 'listItemId' ? 'item' : bad}` };
+  let item: AddRequest | AcceptRequest | ItemRequest;
+  if (command === 'add') {
+    const p = periodFromFlags(v as { date?: string });
+    if ('error' in p) return p;
+    if (typeof v.text !== 'string' || !v.text.trim()) return { error: 'add needs --text' };
+    if ([v.section !== undefined, v.critical === true, v.suggested === true].filter(Boolean).length !== 1) {
+      return { error: 'add needs exactly one of --section NAME, --critical, --suggested' };
+    }
+    item = { [({ day: 'date', week: 'week', month: 'month' } as const)[p.period]]: p.key, text: v.text } as unknown as AddRequest;
+    for (const k of ['section', 'critical', 'suggested', 'source', 'est'] as const) if (v[k] !== undefined) (item as unknown as Record<string, unknown>)[k] = v[k];
+  } else {
+    if (typeof v.noteId !== 'string' || typeof v.listItemId !== 'string') return { error: `${command} needs --note <id> --item <listItemId>, or --batch <file|->` };
+    item = { noteId: v.noteId, listItemId: v.listItemId };
+    if (command === 'accept') {
+      if ([v.section !== undefined, v.critical === true].filter(Boolean).length !== 1) return { error: 'accept needs exactly one of --section NAME, --critical' };
+      if (v.section !== undefined) (item as AcceptRequest).section = v.section as string;
+      if (v.critical) (item as AcceptRequest).critical = true;
+      if (v.position !== undefined) {
+        const k = Number(v.position);
+        if (!Number.isInteger(k) || k < 1) return { error: '--position must be 1 or more' };
+        (item as AcceptRequest).position = k;
+      }
+    }
+    if (command === 'drop') {
+      if (typeof v.reason !== 'string' || !v.reason.trim()) return { error: 'drop needs --reason TEXT' };
+      (item as ItemRequest).reason = v.reason;
+    }
+  }
+  return { command, url, item, batch: null, dryRun, html };
 }
 
 function parseForward(rest: string[]): TriliumForwardArgs | ParseError {
@@ -244,6 +340,41 @@ export async function runTriliumDay(
   return { output: JSON.stringify(view, null, 2), exitCode: 0 };
 }
 
+/**
+ * Run one of the planning writes (add, accept, dismiss, done, start, drop) for one request
+ * or a JSON batch. Same output and exit codes as `forward`.
+ */
+export async function runTriliumPlanWrite(
+  args: Pick<TriliumPlanWriteArgs, 'command' | 'url' | 'item' | 'batch' | 'dryRun' | 'html'>,
+  token: string | undefined,
+  readBatch: (source: string) => Promise<string>,
+  api?: PlanEtapi,
+  now: Date = new Date(),
+): Promise<{ output: string; exitCode: number }> {
+  if (!api && !token) return { output: 'TRILIUM_ETAPI_TOKEN is not set', exitCode: 2 };
+  let requests: unknown[];
+  if (args.item) requests = [args.item];
+  else {
+    try {
+      const parsed: unknown = JSON.parse(await readBatch(args.batch ?? '-'));
+      if (!Array.isArray(parsed)) throw new Error('expected a JSON list');
+      requests = parsed;
+    } catch (e) {
+      return { output: `bad batch input: ${e instanceof Error ? e.message : String(e)}`, exitCode: 2 };
+    }
+  }
+  const client = api ?? etapiClient(args.url, token!);
+  const opts = { dryRun: args.dryRun };
+  const c = args.command;
+  const results: { status: string }[] =
+    c === 'add' ? await addTasks(client, requests as AddRequest[], { ...opts, now })
+    : c === 'accept' ? await acceptTasks(client, requests as AcceptRequest[], opts)
+    : c === 'dismiss' ? await dismissTasks(client, requests as ItemRequest[], opts)
+    : await setStates(client, c as StateAction, requests as ItemRequest[], opts);
+  const shown = results.map((r) => presentResult(r as ForwardResult, args.html));
+  return { output: JSON.stringify(shown, null, 2), exitCode: results.some((r) => r.status === 'failed') ? 1 : 0 };
+}
+
 /** What differs between two HTML strings: the tags/text between their common head and tail. */
 export function diffSummary(before: string, after: string): { removed: string; added: string } {
   const a = before.split(/(?=<)/);
@@ -285,7 +416,7 @@ export async function runTriliumForward(
 }
 
 function presentResult(r: ForwardResult, html: boolean): unknown {
-  if (r.status !== 'moved' || !r.changes) return r;
+  if (!('changes' in r) || !r.changes) return r;
   const changes = r.changes.map((c) => {
     if (c.before === undefined || c.after === undefined) return c;
     if (html) return c;
