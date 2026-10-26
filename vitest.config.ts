@@ -15,6 +15,7 @@ export default defineConfig({
       '@caius/watch': src('./packages/watch/src/index.ts'),
       '@caius/api': src('./packages/api/src/index.ts'),
       '@caius/write': src('./packages/write/src/index.ts'),
+      '@caius/trilium': src('./packages/trilium/src/index.ts'),
     },
   },
 });

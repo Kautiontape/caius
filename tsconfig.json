@@ -5,6 +5,7 @@
     { "path": "packages/write" },
     { "path": "packages/resolve" },
     { "path": "packages/index" },
+    { "path": "packages/trilium" },
     { "path": "packages/watch" },
     { "path": "packages/api" },
     { "path": "packages/cli" }
