@@ -48,7 +48,7 @@ function fake() {
   const notes = { mon: day('mon', '2026-10-26'), tue: day('tue', '2026-10-27') } as Record<string, EtapiNote>;
   const puts: string[] = [];
   const api: Etapi = {
-    async search(q) { return Object.values(notes).filter((n) => q.endsWith(n.attributes[0]!.value)); },
+    async search(q) { return Object.values(notes).filter((n) => q.includes(n.attributes[0]!.value)); },
     async note(id) { if (id === '_taskStates') throw new Error('absent'); return notes[id]!; },
     async content(id) { return html[id] ?? ''; },
     async putContent(id, body) { puts.push(id); html[id] = body; },

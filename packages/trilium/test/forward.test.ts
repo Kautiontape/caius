@@ -31,7 +31,7 @@ function fake(opts: { onGetContent?: (id: string, n: number) => void; failPut?: 
   const api: Etapi = {
     async search(q) {
       log.push(`search ${q}`);
-      const m = /#dateNote=(.+)/.exec(q);
+      const m = /#dateNote="?([^"]+)"?/.exec(q);
       return Object.values(notes).filter((n) => n.attributes[0]?.value === m?.[1]);
     },
     async note(id) {

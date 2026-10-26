@@ -23,7 +23,7 @@ describe('runTriliumDay', () => {
     attributes: [{ type: 'label', name: 'dateNote', value: '2026-10-26' }], utcDateModified: '',
   };
   const api: Etapi = {
-    async search(q) { return q === '#dateNote=2026-10-26' ? [note] : []; },
+    async search(q) { return q === '#dateNote="2026-10-26"' ? [note] : []; },
     async note(id) { if (id === '_taskStates') throw new Error('absent'); return note; },
     async content() {
       return '<h3>Morning</h3><ul class="todo-list"><li data-list-item-id="e1"><label class="todo-list__label"><input type="checkbox" disabled="disabled"><span class="todo-list__label__description">Synthetic ~20m</span></label></li></ul>';

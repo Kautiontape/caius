@@ -61,7 +61,7 @@ export function fakeTrilium(seed: Record<string, [EtapiNote, string]>, o: { temp
   const api: PlanEtapi = {
     async search(q) {
       if (q === '#calendarRoot') return [periodNote('root', 'calendarRoot', '')];
-      const m = /^#(\w+)=(.+)$/.exec(q);
+      const m = /^#(\w+)="?([^"]+)"?$/.exec(q);
       if (m) return Object.values(notes).filter((n) => n.attributes.some((a) => a.name === m[1] && a.value === m[2]));
       return Object.values(notes).filter((n) => n.attributes.some((a) => ['dateNote', 'weekNote', 'monthNote'].includes(a.name)));
     },

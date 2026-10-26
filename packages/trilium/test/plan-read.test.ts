@@ -140,3 +140,15 @@ describe('open-trilium fields', () => {
     expect(suggestedTasks([doc], now)).toMatchObject([{ text: 'Maybe do this', section: 'Suggested', horizon: null, listItemId: 'es1' }]);
   });
 });
+
+describe('period search', () => {
+  it('quotes the label value, since Trilium reads a bare 2026-10-26 as arithmetic', async () => {
+    const f = fakeTrilium({});
+    const seen: string[] = [];
+    const search = f.api.search;
+    f.api.search = async (q, a) => (seen.push(q), search(q, a));
+    await readPlan(f.api, 'day', '2026-10-26', now);
+    await readPlan(f.api, 'week', '2026-W44', now);
+    expect(seen).toEqual(['#dateNote="2026-10-26"', '#weekNote="2026-W44"']);
+  });
+});

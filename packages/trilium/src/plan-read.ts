@@ -82,9 +82,14 @@ export function dismissedKeys(note: Pick<EtapiNote, 'attributes'>): string[] {
   return note.attributes.filter((a) => a.type === 'label' && a.name === DISMISSED_LABEL).map((a) => a.value);
 }
 
+/** The search for a periodic note. The value must be quoted: Trilium reads a bare `2026-10-26` as arithmetic. */
+export function periodQuery(labelName: string, key: string): string {
+  return `#${labelName}="${key}"`;
+}
+
 /** Find a periodic note by its label, without creating it. */
 export async function findPeriodNote(api: Etapi, period: PeriodKind, key: string): Promise<EtapiNote | null> {
-  const found = await api.search(`#${PERIODS[period].label}=${key}`);
+  const found = await api.search(periodQuery(PERIODS[period].label, key));
   return found.find((n) => label(n, PERIODS[period].label) === key) ?? found[0] ?? null;
 }
 

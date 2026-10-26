@@ -11,6 +11,7 @@
 
 import { label, type Etapi, type EtapiNote } from './etapi.js';
 import { loadStateSymbols } from './journal.js';
+import { periodQuery } from './plan-read.js';
 import { dayLabel, hasCopy, insertCopy, markRescheduled, type ItemProblem } from './forward-html.js';
 import type { StateSymbols } from './markdown.js';
 
@@ -59,7 +60,7 @@ export async function forwardTasks(api: Etapi, requests: ForwardRequest[], opts:
     let note: EtapiNote | null;
     if (opts.dryRun) {
       // The calendar endpoint creates missing notes, so a dry run only searches.
-      note = (await api.search(`#dateNote=${date}`))[0] ?? null;
+      note = (await api.search(periodQuery('dateNote', date)))[0] ?? null;
     } else {
       note = await api.calendarDay(date);
     }
