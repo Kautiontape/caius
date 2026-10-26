@@ -119,6 +119,9 @@ importers:
 
   packages/trilium:
     dependencies:
+      '@caius/core':
+        specifier: workspace:*
+        version: link:../core
       '@caius/index':
         specifier: workspace:*
         version: link:../index

@@ -5,7 +5,8 @@
 // call the calendar endpoints on a dry run, and be safe to run twice.
 
 import { scanDocs } from '@caius/index';
-import { newListItemId } from './html-util.js';
+import { newListItemId, tokenZoneStart } from './html-util.js';
+import { scanTokens } from '@caius/core';
 import { loadJournal, loadStateSymbols } from './journal.js';
 import { TRILIUM_CONFIG } from './config.js';
 import type { NoteChange } from './forward.js';
@@ -142,14 +143,18 @@ function targetOf(req: AddRequest): Target | string {
 
 /** The task's description HTML: text, the source as a link, then the estimate (last, so it stays a token). */
 function describe(req: AddRequest, source: NonNullable<ReturnType<typeof parseSource>> | null, est: string | null): string {
-  let html = escapeHtml(req.text.trim());
+  const raw = req.text.trim();
+  // Text the caller gave may already end in tokens (`~30m`, `!`); the link goes before them.
+  const cut = tokenZoneStart(raw);
+  let body = escapeHtml(raw.slice(0, cut));
+  const tokens = escapeHtml(raw.slice(cut));
   if (source) {
     const link = `<a href="${escapeHtml(source.url)}">${escapeHtml(source.label)}</a>`;
     // A Jira key already in the text becomes the link; otherwise the link follows the text.
-    html = source.jira && html.includes(source.jira) ? html.replace(source.jira, link) : `${html} ${link}`;
+    body = source.jira && body.includes(source.jira) ? body.replace(source.jira, link) : `${body} ${link}`;
   }
-  if (est && !/(?:^|\s)~\d+(?:h\d+m|h|m)$/.test(req.text.trim())) html += ` ~${est}`;
-  return html;
+  const hasEst = scanTokens(raw).tokens.some((t) => t.kind === 'estimate');
+  return body + tokens + (est && !hasEst ? ` ~${est}` : '');
 }
 
 /** Live task keys across the whole Journal (Suggested items excluded), key → "period: text". */

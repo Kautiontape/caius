@@ -211,3 +211,24 @@ describe('insertCopy into an untouched template day', () => {
     expect(r.html.endsWith(ul(li('esug', 'Maybe')))).toBe(true);
   });
 });
+
+describe('trailing tokens stay trailing', () => {
+  it('puts the "from" link before ~est, importance and due tokens, and the parser still reads them', async () => {
+    const { htmlToMarkdown } = await import('../src/markdown.js');
+    const { parseDocument } = await import('@caius/core');
+    const source = '<h3>Work</h3>' + ul(li('etok', 'Write it &amp; send ~30m ! *2026-10-30'));
+    const r = insertCopy('<h3>Work</h3>', source, 'etok', copy);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.html).toContain('Write it &amp; send <a class="reference-link" href="#root/srcnote">from Monday 26</a> ~30m ! *2026-10-30</span>');
+    const [task] = parseDocument(htmlToMarkdown(r.html, STATES), { tabWidth: 4 });
+    expect(task!.tokens.map((t) => t.kind).sort()).toEqual(['due', 'estimate', 'importance']);
+    expect(task!.text).toContain('from Monday 26');
+  });
+  it('still recognises its own copy afterwards (no duplicate on re-run)', () => {
+    const source = '<h3>Work</h3>' + ul(li('etok', 'Write it ~30m'));
+    const r = insertCopy('<h3>Work</h3>', source, 'etok', copy);
+    if (!r.ok) throw new Error('expected ok');
+    expect(hasCopy(r.html, source, 'etok', SRC_ID)).toBe(true);
+    expect(hasCopy('<h3>Work</h3>', source, 'etok', SRC_ID)).toBe(false);
+  });
+});

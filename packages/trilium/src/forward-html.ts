@@ -21,6 +21,7 @@ import {
   rewriteOpenTag,
   sectionOf,
   spanEnd,
+  tokenZoneStartInHtml,
   isHeading,
   norm,
   type Edit,
@@ -167,7 +168,8 @@ function buildCopy(sourceHtml: string, li: HTMLElement, opts: CopyOptions): stri
 
   const span = descriptionOf(top);
   if (span) {
-    const at = spanEnd(snippet, span);
+    // Before the trailing tokens (~30m, !, *date), so the parser still reads them.
+    const at = spanEnd(snippet, span) - span.innerHTML.length + tokenZoneStartInHtml(span.innerHTML);
     edits.push({ start: at, end: at, text: ` ${refLink(opts.sourceNoteId, `from ${opts.sourceLabel}`)}` });
   }
   return apply(snippet, edits);
@@ -193,11 +195,11 @@ export function hasCopy(targetHtml: string, sourceHtml: string, id: string, sour
   const sourceSpan = source && descriptionOf(source);
   if (!sourceSpan) return false;
   const body = sourceSpan.innerHTML;
-  const suffix = new RegExp(`^ <a class="reference-link" href="#root/${sourceNoteId}">[^<]*</a>$`);
+  const link = new RegExp(` <a class="reference-link" href="#root/${sourceNoteId}">[^<]*</a>`);
   return parse(targetHtml, { comment: true })
     .querySelectorAll('li')
     .some((li) => {
       const inner = descriptionOf(li)?.innerHTML;
-      return inner !== undefined && inner.startsWith(body) && suffix.test(inner.slice(body.length));
+      return inner !== undefined && link.test(inner) && inner.replace(link, '') === body;
     });
 }

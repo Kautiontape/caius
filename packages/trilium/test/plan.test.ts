@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { acceptTasks, addTasks, dismissTasks, setStates } from '../src/plan.js';
 import { parseSource, taskKeys, textHash } from '../src/keys.js';
+import { readPlan } from '../src/plan-read.js';
 import { fakeTrilium, li, periodNote, STATES, TEMPLATE, ul } from './helpers.js';
 
 const now = new Date(2026, 9, 26);
@@ -40,6 +41,18 @@ describe('addTasks', () => {
     const f = fakeTrilium(seed('<h3>Work</h3>'));
     await addTasks(f.api, [{ date: DAY, section: 'Work', text: 'Look at ZAP-7 today', source: 'ZAP-7' }], base);
     expect(f.html.d).toContain('Look at <a href="https://zeroedin.atlassian.net/browse/ZAP-7">ZAP-7</a> today');
+  });
+  it('puts the source link before tokens already in the text, and the estimate stays last', async () => {
+    const f = fakeTrilium(seed('<h3>Work</h3>'));
+    await addTasks(f.api, [{ date: DAY, section: 'Work', text: 'Plan it ~45m !!', source: 'https://m.example/x' }, { date: DAY, section: 'Work', text: 'Other !', source: 'ZAP-8', est: '20m' }], base);
+    expect(f.html.d).toContain('Plan it <a href="https://m.example/x">m.example</a> ~45m !!</span>');
+    expect(f.html.d).toContain('Other <a href="https://zeroedin.atlassian.net/browse/ZAP-8">ZAP-8</a> ! ~20m</span>');
+  });
+  it('is read back with its estimate and importance (tokens trailing after the link)', async () => {
+    const f = fakeTrilium(seed('<h3>Work</h3>'));
+    await addTasks(f.api, [{ date: DAY, section: 'Work', text: 'Plan it !', source: 'ZAP-8', est: '20m' }], base);
+    const v = await readPlan(f.api, 'day', DAY, now);
+    expect(v.sections[0]!.tasks[0]).toMatchObject({ estMinutes: 20 });
   });
   it('escapes text', async () => {
     const f = fakeTrilium(seed('<h3>Work</h3>'));

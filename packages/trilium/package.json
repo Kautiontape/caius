@@ -11,6 +11,7 @@
     }
   },
   "dependencies": {
+    "@caius/core": "workspace:*",
     "@caius/index": "workspace:*",
     "@caius/resolve": "workspace:*",
     "node-html-parser": "9.0.5",

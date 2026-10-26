@@ -5,6 +5,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { HTMLElement } from 'node-html-parser';
+import { scanTokens } from '@caius/core';
 import type { StateSymbols } from './markdown.js';
 
 export function newListItemId(): string {
@@ -132,4 +133,21 @@ export function itemState(li: HTMLElement, states: StateSymbols): ItemState {
     return symbol === ' ' ? 'open' : symbol === '/' ? 'doing' : symbol === '-' ? 'cancelled' : symbol === '>' ? 'rescheduled' : symbol === 'x' ? 'done' : 'other';
   }
   return ownLabel(li)?.querySelector('input[type=checkbox]')?.hasAttribute('checked') ? 'done' : 'open';
+}
+
+/**
+ * Where the trailing-token zone (`~30m`, `!!`, `*2026-10-27`, …) starts in a
+ * plain string, found with the same right-to-left scan the parser uses. Anything
+ * appended to the task should go here, so the tokens stay trailing.
+ */
+export function tokenZoneStart(text: string): number {
+  return scanTokens(`X${text}`).text.length - 1;
+}
+
+/** The same boundary inside a description's inner HTML: tokens live in the text after the last tag. */
+export function tokenZoneStartInHtml(innerHtml: string): number {
+  const tail = innerHtml.lastIndexOf('>') + 1;
+  const decoded = innerHtml.slice(tail).replace(/&amp;/g, '&');
+  const rest = decoded.slice(0, tokenZoneStart(decoded));
+  return tail + rest.length + (rest.split('&').length - 1) * 4;
 }
