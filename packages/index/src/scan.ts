@@ -80,8 +80,24 @@ function basename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 }
 
+/** One indexable document: a vault-relative path, its text and its mtime (ms).
+ * A file on disk is one; so is a Trilium note given a virtual path. */
+export interface VaultDoc {
+  path: string;
+  text: string;
+  mtime: number;
+}
+
 export function scanVault(root: string, config: Config, now: Date = new Date()): ScanResult {
-  const paths = walkVault(root, config);
+  const docs = walkVault(root, config).map((rel): VaultDoc => {
+    const abs = `${root}/${rel}`;
+    return { path: rel, text: readFileSync(abs, 'utf8'), mtime: Math.floor(statSync(abs).mtimeMs) };
+  });
+  return scanDocs(docs, config, now);
+}
+
+/** Parse → resolve → reconcile over already-read documents. Pure of I/O. */
+export function scanDocs(docs: VaultDoc[], config: Config, now: Date = new Date()): ScanResult {
   const files: FileRecord[] = [];
   const tasks: IndexedTask[] = [];
   const parses: ParsedTask[] = []; // parallel to tasks, for the resolve pass
@@ -93,13 +109,10 @@ export function scanVault(root: string, config: Config, now: Date = new Date()):
 
   let nextRowid = 1;
 
-  for (const rel of paths) {
-    const abs = `${root}/${rel}`;
-    const text = readFileSync(abs, 'utf8');
-    const stat = statSync(abs);
+  for (const { path: rel, text, mtime } of docs) {
     files.push({
       path: rel,
-      mtime: Math.floor(stat.mtimeMs),
+      mtime,
       hash: createHash('sha1').update(text).digest('hex'),
     });
 
