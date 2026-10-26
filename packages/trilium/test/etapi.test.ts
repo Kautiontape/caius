@@ -30,3 +30,36 @@ describe('base URL', () => {
     expect(calls.some((c) => c.url.includes('secret'))).toBe(false);
   });
 });
+
+describe('write headers against a server that mimics express.text() and express.json()', () => {
+  it('PUT content is text/plain and arrives intact; labels are JSON; wrong types are rejected', async () => {
+    const { createServer } = await import('node:http');
+    const seen: { method?: string; url?: string; type?: string; body: string }[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const type = (req.headers['content-type'] ?? '').split(';')[0];
+        seen.push({ method: req.method, url: req.url, type, body });
+        const isPut = req.method === 'PUT';
+        const ok = isPut ? type === 'text/plain' : type === 'application/json';
+        res.statusCode = ok ? (isPut ? 204 : 201) : 500; // express.text/json leave a null body otherwise
+        res.end(ok ? undefined : 'Cannot set null content');
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as { port: number };
+    try {
+      const api = etapiClient(`http://127.0.0.1:${port}`, 'tok');
+      await api.putContent('n1', '<p>é</p>');
+      await api.addLabel('n1', 'caiusDismissed', 'ZAP-1');
+      expect(seen.map((s) => [s.method, s.url, s.type])).toEqual([
+        ['PUT', '/etapi/notes/n1/content', 'text/plain'],
+        ['POST', '/etapi/attributes', 'application/json'],
+      ]);
+      expect(seen[0]!.body).toBe('<p>é</p>');
+    } finally {
+      server.close();
+    }
+  });
+});

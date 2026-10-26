@@ -2,7 +2,8 @@
 // by the planning commands: putContent (raw HTML, stored as-is), the calendar
 // endpoints (which create the day, week or month note from the Journal template
 // if it's missing) and addLabel. The token
-// travels only in the Authorization header.
+// travels only in the Authorization header. putContent must send text/plain: the
+// server's express.text() leaves the body null for any other content type.
 
 export interface EtapiAttribute {
   type: 'label' | 'relation';
@@ -71,7 +72,7 @@ export function etapiClient(baseUrl: string, token: string): PlanEtapi {
       const path = `/notes/${encodeURIComponent(noteId)}/content`;
       const res = await fetch(`${root}${path}`, {
         method: 'PUT',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/html; charset=utf-8' },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain; charset=utf-8' },
         body: html,
       });
       if (!res.ok) throw new Error(`ETAPI PUT /notes/:id/content: HTTP ${res.status}`);
