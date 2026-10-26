@@ -86,6 +86,16 @@ describe('markRescheduled', () => {
   });
 });
 
+describe('insertCopy and Doing', () => {
+  it('keeps a Doing task Doing in the copy, with a fresh id', () => {
+    const src = '<h3>Work</h3>' + ul(li('edo', 'Underway', { state: 'doing', extra: ' title="Doing"' }));
+    const r = insertCopy('<h3>Work</h3>' + ul(li('eold', 'Old')), src, 'edo', copy);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.html).toMatch(/<li data-list-item-id="e[0-9a-f]{32}" data-trilium-task-state="doing" title="Doing"><label[^>]*><input type="checkbox" disabled="disabled">/);
+    expect(r.html).not.toContain('"edo"');
+  });
+});
+
 describe('insertCopy', () => {
   const source =
     '<h2>☑️ Tasks</h2><h3>Work</h3>' +
@@ -99,8 +109,10 @@ describe('insertCopy', () => {
     const copied = r.html.slice(r.html.indexOf(li('ewrk2', 'Existing')) + li('ewrk2', 'Existing').length);
     expect(copied.startsWith('<li data-list-item-id="e')).toBe(true);
     expect(copied).toContain('Ship &amp; tell <a class="reference-link" href="#root/srcnote">from Monday 26</a>');
-    expect(copied).not.toContain('data-trilium-task-state');
-    expect(copied).not.toContain('title=');
+    // only the sub-item that was Doing keeps its state; the parent's old title is gone
+    expect(copied.match(/data-trilium-task-state/g)).toHaveLength(1);
+    expect(copied).toMatch(/<li data-list-item-id="e[0-9a-f]{32}" data-trilium-task-state="doing">/);
+    expect(copied).not.toContain('title="t"');
     expect(copied).not.toContain('checked');
     expect(copied).not.toContain('Done child');
     expect(copied).toContain('Open child');
@@ -169,5 +181,33 @@ describe('hasCopy and inspectItem', () => {
 
   it('reads an item\'s text and section', () => {
     expect(inspectItem('<h3>Work</h3>' + source, 'eone', STATES)).toEqual({ ok: true, text: 'Do it', section: 'Work' });
+  });
+});
+
+describe('insertCopy into an untouched template day', () => {
+  const template = '<h2>☑️ Tasks</h2><ul><li data-list-item-id="etemplate">[…]</li></ul>';
+  const source = '<h2>☑️ Tasks</h2>' + ul(li('eone', 'Move me')) ;
+
+  it('replaces the placeholder instead of adding a list above it', () => {
+    const r = insertCopy(template, source, 'eone', copy);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.html).not.toContain('[…]');
+    expect(r.html).not.toContain('etemplate');
+    expect(r.html.startsWith('<h2>☑️ Tasks</h2><ul class="todo-list"><li data-list-item-id="e')).toBe(true);
+    expect(r.html.match(/<ul/g)).toHaveLength(1);
+  });
+  it('replaces it when the source section has another name too', () => {
+    const r = insertCopy(template, '<h3>Work</h3>' + ul(li('ew', 'Other section')), 'ew', copy);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.html).not.toContain('[…]');
+    expect(r.html.match(/<ul/g)).toHaveLength(1);
+  });
+  it('skips the critical block and Suggested when picking the first list, and keeps Suggested last for a new list', () => {
+    const target = '<aside class="admonition important">' + ul(li('ecrit', 'Critical')) + '</aside><h2>Suggested</h2>' + ul(li('esug', 'Maybe'));
+    const r = insertCopy(target, '<h3>Home</h3>' + ul(li('eh', 'Home item')), 'eh', copy);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.html).toContain('</aside><h2>☑️ Tasks</h2><ul class="todo-list"><li data-list-item-id="e');
+    expect(r.html.indexOf('Home item')).toBeLessThan(r.html.indexOf('<h2>Suggested</h2>'));
+    expect(r.html.endsWith(ul(li('esug', 'Maybe')))).toBe(true);
   });
 });
