@@ -11,10 +11,12 @@
 
 import type { VaultDoc } from '@caius/index';
 import { label, type Etapi, type EtapiNote } from './etapi.js';
-import { htmlToMarkdown, DEFAULT_STATE_SYMBOLS, type StateSymbols } from './markdown.js';
+import { htmlToMarkdownWithIds, DEFAULT_STATE_SYMBOLS, type StateSymbols } from './markdown.js';
 
 export interface TriliumDoc extends VaultDoc {
   noteId: string;
+  /** 0-based line of `text` → the Trilium `data-list-item-id` of the `<li>` it came from. */
+  itemIds: Map<number, string>;
 }
 
 export interface JournalLoad {
@@ -100,12 +102,10 @@ export async function loadJournal(api: Etapi): Promise<JournalLoad> {
     wanted.push({ note: c.note, path: claim(`${c.dir}/${c.key} ${safeName(c.note.title)}`, c.note.noteId) });
   }
 
-  const docs = await mapLimit(wanted, CONCURRENCY, async ({ note, path }): Promise<TriliumDoc> => ({
-    path,
-    noteId: note.noteId,
-    text: htmlToMarkdown(await api.content(note.noteId), states),
-    mtime: Date.parse(note.utcDateModified) || 0,
-  }));
+  const docs = await mapLimit(wanted, CONCURRENCY, async ({ note, path }): Promise<TriliumDoc> => {
+    const { markdown, itemIds } = htmlToMarkdownWithIds(await api.content(note.noteId), states);
+    return { path, noteId: note.noteId, text: markdown, itemIds, mtime: Date.parse(note.utcDateModified) || 0 };
+  });
   docs.sort((a, b) => a.path.localeCompare(b.path));
   return { docs, calendarRootId: root.noteId, skipped };
 }

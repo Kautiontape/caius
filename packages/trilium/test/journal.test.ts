@@ -20,6 +20,8 @@ const note = (noteId: string, labels: Record<string, string>, extra: Partial<Eta
 });
 
 const list = (...items: string[]) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
+const todoItem = (id: string, text: string, checked = false) =>
+  `<li data-list-item-id="${id}"><label class="todo-list__label"><input type="checkbox"${checked ? ' checked="checked"' : ''} disabled="disabled"><span class="todo-list__label__description">${text}</span></label></li>`;
 
 const notes: Record<string, EtapiNote> = {
   root: note('root', { calendarRoot: '' }),
@@ -36,7 +38,7 @@ const content: Record<string, string> = {
   month: list('[ ] Month task'),
   week: list('[ ] Week task'),
   today: list('[ ] Today task', '[x] Done today'),
-  past: list('[ ] Left behind', '[>] Moved on'),
+  past: `<ul class="todo-list">${todoItem('e1', 'Left behind')}${todoItem('e2', 'Done before', true)}</ul>${list('[>] Moved on')}`,
   child: list('[/] Child task'),
   brief: list('[ ] Brief line that must not be indexed'),
 };
@@ -54,6 +56,12 @@ const fake: Etapi = {
   },
   async content(id) {
     return content[id] ?? '';
+  },
+  async putContent() {
+    throw new Error('read-only fake');
+  },
+  async calendarDay() {
+    throw new Error('read-only fake');
   },
 };
 
@@ -108,5 +116,11 @@ describe('openTasks', () => {
     expect(behind).toMatchObject({ noteId: 'past', period: '2026-10-19', horizon: 'overdue', state: 'open', parent: null });
     expect(open.find((t) => t.text === 'Child task')).toMatchObject({ noteId: 'child', period: '2026-10-26' });
     expect(open.find((t) => t.text === 'Week task')?.period).toBe('2026-W44');
+  });
+
+  it('carries each task\'s list-item id, or null when its li has none', () => {
+    const open = openTasks(load.docs, result);
+    expect(open.find((t) => t.text === 'Left behind')?.listItemId).toBe('e1');
+    expect(open.find((t) => t.text === 'Today task')?.listItemId).toBeNull();
   });
 });

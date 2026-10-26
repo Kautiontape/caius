@@ -21,7 +21,35 @@ export const DEFAULT_STATE_SYMBOLS: StateSymbols = new Map([
 
 const INDENT = '    '; // matches DEFAULT_CONFIG.indent.tab_width
 
+// A list item's Trilium id rides through turndown as a private-use sentinel right
+// after its bullet, then is peeled off into a line → id side map. The markdown the
+// parser sees never contains it, and no Caius `^id` is involved (D5).
+const ID_OPEN = '\uE000';
+const ID_CLOSE = '\uE001';
+const ID_MARK = new RegExp(`${ID_OPEN}([^${ID_CLOSE}]*)${ID_CLOSE}`, 'g');
+
+export interface MarkdownWithIds {
+  markdown: string;
+  /** 0-based markdown line → the `data-list-item-id` of the `<li>` that produced it. */
+  itemIds: Map<number, string>;
+}
+
 export function htmlToMarkdown(html: string, states: StateSymbols = DEFAULT_STATE_SYMBOLS): string {
+  return htmlToMarkdownWithIds(html, states).markdown;
+}
+
+export function htmlToMarkdownWithIds(html: string, states: StateSymbols = DEFAULT_STATE_SYMBOLS): MarkdownWithIds {
+  const raw = convert(html, states);
+  const itemIds = new Map<number, string>();
+  const lines = raw.split('\n').map((line, i) => {
+    const m = new RegExp(ID_MARK.source).exec(line);
+    if (m?.[1]) itemIds.set(i, m[1]);
+    return line.replace(ID_MARK, '');
+  });
+  return { markdown: lines.join('\n'), itemIds };
+}
+
+function convert(html: string, states: StateSymbols): string {
   const td = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-' });
   td.escape = (text: string) => text;
 
@@ -46,7 +74,9 @@ export function htmlToMarkdown(html: string, states: StateSymbols = DEFAULT_STAT
         if (symbol) prefix = `- [${symbol}] `;
         else prefix = ownCheckboxChecked(li) ? '- [x] ' : '- [ ] ';
       }
-      return `${prefix}${body}\n`;
+      const id = li.getAttribute('data-list-item-id');
+      const mark = id ? `${ID_OPEN}${id}${ID_CLOSE}` : '';
+      return `${prefix}${mark}${body}\n`;
     },
   });
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseDocument } from '@caius/core';
-import { htmlToMarkdown } from '../src/markdown.js';
+import { htmlToMarkdown, htmlToMarkdownWithIds } from '../src/markdown.js';
 
 const STATES = new Map([
   ['doing', '/'],
@@ -61,5 +61,29 @@ describe('htmlToMarkdown', () => {
     const child = tasks.find((t) => t.text === 'Child task')!;
     const parent = tasks.find((t) => t.text === 'Parent task')!;
     expect(child.parentLine).toBe(parent.line);
+  });
+});
+
+describe('htmlToMarkdownWithIds', () => {
+  const withId = (id: string, text: string, sub = '') =>
+    `<li data-list-item-id="${id}"><label class="todo-list__label"><input type="checkbox" disabled="disabled"><span class="todo-list__label__description">${text}</span></label>${sub}</li>`;
+  const doc = `<h2>Tasks</h2><ul class="todo-list">${withId('eaaa', 'First')}${withId('ebbb', 'Parent', `<ul class="todo-list">${withId('eccc', 'Child')}</ul>`)}</ul><ul><li>Plain</li></ul>`;
+
+  it('maps each task line to its li id without changing the markdown', () => {
+    const { markdown, itemIds } = htmlToMarkdownWithIds(doc, STATES);
+    expect(markdown).toBe(htmlToMarkdown(doc, STATES));
+    expect(markdown).not.toMatch(/[]/);
+    const lines = markdown.split('\n');
+    expect([...itemIds].map(([i, id]) => [lines[i], id])).toEqual([
+      ['- [ ] First', 'eaaa'],
+      ['- [ ] Parent', 'ebbb'],
+      ['    - [ ] Child', 'eccc'],
+    ]);
+  });
+
+  it('lines up with the parser\'s 0-based task lines', () => {
+    const { markdown, itemIds } = htmlToMarkdownWithIds(doc, STATES);
+    const ids = parseDocument(markdown).map((t) => itemIds.get(t.line));
+    expect(ids).toEqual(['eaaa', 'ebbb', 'eccc']);
   });
 });

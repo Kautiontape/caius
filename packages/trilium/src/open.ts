@@ -11,6 +11,8 @@ export interface OpenTask {
   period: string;
   path: string;
   line: number;
+  /** The `<li data-list-item-id>` to pass to `caius forward`; null if the item has none. */
+  listItemId: string | null;
   state: 'open' | 'in_progress';
   horizon: string | null;
   text: string;
@@ -20,6 +22,7 @@ export interface OpenTask {
 
 export function openTasks(docs: TriliumDoc[], result: ScanResult): OpenTask[] {
   const noteIdByPath = new Map(docs.map((d) => [d.path, d.noteId]));
+  const idsByPath = new Map(docs.map((d) => [d.path, d.itemIds]));
   const textByRowid = new Map(result.tasks.map((t) => [t.rowid, t.text]));
   return result.tasks
     .filter((t) => t.live)
@@ -28,6 +31,7 @@ export function openTasks(docs: TriliumDoc[], result: ScanResult): OpenTask[] {
       period: t.file.match(/^Journal\/\w+\/([^/]+?)(?:\.md|\/)/)?.[1] ?? '',
       path: t.file,
       line: t.line,
+      listItemId: idsByPath.get(t.file)?.get(t.line) ?? null,
       state: t.state as OpenTask['state'],
       horizon: t.horizon,
       text: t.text,
