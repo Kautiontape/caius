@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { scanDocs, type ScanResult } from '@caius/index';
 import { loadJournal, type JournalLoad } from '../src/journal.js';
 import { TRILIUM_CONFIG } from '../src/config.js';
+import { openTasks } from '../src/open.js';
 import type { Etapi, EtapiNote } from '../src/etapi.js';
 
 const now = new Date(2026, 9, 26); // Mon 26 Oct 2026, ISO week 44
@@ -96,5 +97,16 @@ describe('Trilium horizons', () => {
   it('counts only live tasks in the funnel', () => {
     expect(result.report.funnel).toMatchObject({ today: 2, week: 1, orbit: 1, overdue: 1 });
     expect(result.report.byState.tombstone).toBe(1);
+  });
+});
+
+describe('openTasks', () => {
+  it('lists live tasks with their note id, period and parent', () => {
+    const open = openTasks(load.docs, result);
+    expect(open.map((t) => t.text).sort()).toEqual(['Child task', 'Left behind', 'Month task', 'Today task', 'Week task']);
+    const behind = open.find((t) => t.text === 'Left behind')!;
+    expect(behind).toMatchObject({ noteId: 'past', period: '2026-10-19', horizon: 'overdue', state: 'open', parent: null });
+    expect(open.find((t) => t.text === 'Child task')).toMatchObject({ noteId: 'child', period: '2026-10-26' });
+    expect(open.find((t) => t.text === 'Week task')?.period).toBe('2026-W44');
   });
 });

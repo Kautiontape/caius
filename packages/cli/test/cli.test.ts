@@ -71,3 +71,10 @@ describe('parseArgs — scan-trilium', () => {
     expect(parseArgs(['scan-trilium'])).toHaveProperty('error');
   });
 });
+
+describe('parseArgs — open-trilium', () => {
+  it('takes a URL and no --db', () => {
+    expect(parseArgs(['open-trilium', 'https://t.example'])).toEqual({ command: 'open-trilium', url: 'https://t.example' });
+    expect(parseArgs(['open-trilium', 'https://t.example', '--db', 'x.db'])).toHaveProperty('error');
+  });
+});

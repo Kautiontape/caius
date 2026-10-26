@@ -1,4 +1,5 @@
-// `caius scan <vault> [--db <path>]` and `caius scan-trilium <url> [--db <path>]`
+// `caius scan <vault> [--db <path>]`, `caius scan-trilium <url> [--db <path>]` and
+// `caius open-trilium <url>`
 // — orchestration, kept free of process I/O
 // so it is directly testable. main.ts is the thin argv/console wrapper.
 
@@ -6,7 +7,7 @@ import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { scanVault, scanDocs, writeIndex } from '@caius/index';
 import { DEFAULT_CONFIG } from '@caius/resolve';
-import { etapiClient, loadJournal, TRILIUM_CONFIG, type Etapi } from '@caius/trilium';
+import { etapiClient, loadJournal, openTasks, TRILIUM_CONFIG, type Etapi } from '@caius/trilium';
 import { formatReport } from './report.js';
 
 export interface ScanArgs {
@@ -19,6 +20,11 @@ export interface TriliumScanArgs {
   command: 'scan-trilium';
   url: string;
   db: string;
+}
+
+export interface TriliumOpenArgs {
+  command: 'open-trilium';
+  url: string;
 }
 
 export interface ServeArgs {
@@ -34,13 +40,14 @@ export interface ParseError {
 const DEFAULT_DB = 'caius.db';
 const DEFAULT_PORT = 7777;
 const USAGE =
-  'usage: caius scan <vault> [--db <path>]  |  caius scan-trilium <url> [--db <path>]  |  caius serve <vault> [--port <n>]';
+  'usage: caius scan <vault> [--db <path>]  |  caius scan-trilium <url> [--db <path>]  |  caius open-trilium <url>  |  caius serve <vault> [--port <n>]';
 
-export function parseArgs(argv: string[]): ScanArgs | TriliumScanArgs | ServeArgs | ParseError {
+export function parseArgs(argv: string[]): ScanArgs | TriliumScanArgs | TriliumOpenArgs | ServeArgs | ParseError {
   const [command, ...rest] = argv;
   if (!command) return { error: USAGE };
-  if (command !== 'scan' && command !== 'scan-trilium' && command !== 'serve') {
-    return { error: `unknown command "${command}" (expected: scan | scan-trilium | serve)` };
+  const commands = ['scan', 'scan-trilium', 'open-trilium', 'serve'];
+  if (!commands.includes(command)) {
+    return { error: `unknown command "${command}" (expected: ${commands.join(' | ')})` };
   }
 
   let vault: string | undefined;
@@ -48,7 +55,7 @@ export function parseArgs(argv: string[]): ScanArgs | TriliumScanArgs | ServeArg
   let port = DEFAULT_PORT;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
-    if (a === '--db' && command !== 'serve') {
+    if (a === '--db' && (command === 'scan' || command === 'scan-trilium')) {
       const v = rest[++i];
       if (!v) return { error: '--db requires a path' };
       db = v;
@@ -62,8 +69,9 @@ export function parseArgs(argv: string[]): ScanArgs | TriliumScanArgs | ServeArg
       return { error: `unexpected argument "${a}"` };
     }
   }
-  if (command === 'scan-trilium') {
-    return vault ? { command, url: vault, db } : { error: 'scan-trilium requires a Trilium URL' };
+  if (command === 'scan-trilium' || command === 'open-trilium') {
+    if (!vault) return { error: `${command} requires a Trilium URL` };
+    return command === 'scan-trilium' ? { command, url: vault, db } : { command, url: vault };
   }
   if (!vault) return { error: `${command} requires a vault path` };
   return command === 'scan' ? { command: 'scan', vault, db } : { command: 'serve', vault, port };
@@ -111,4 +119,18 @@ export async function runTriliumScan(
     `  Index:    ${args.db} (${elapsed} ms)`,
   ];
   return { output: lines.join('\n'), exitCode: 0 };
+}
+
+/** Every live Journal task as JSON, with its note id and period. Read-only; no index written. */
+export async function runTriliumOpen(
+  args: { url: string },
+  token: string | undefined,
+  now: Date = new Date(),
+  api?: Etapi,
+): Promise<{ output: string; exitCode: number }> {
+  if (!api && !token) return { output: 'TRILIUM_ETAPI_TOKEN is not set', exitCode: 2 };
+  const load = await loadJournal(api ?? etapiClient(args.url, token!));
+  const result = scanDocs(load.docs, TRILIUM_CONFIG, now);
+  const output = { scanned: now.toISOString(), tasks: openTasks(load.docs, result) };
+  return { output: JSON.stringify(output, null, 2), exitCode: 0 };
 }
