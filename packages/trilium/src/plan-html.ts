@@ -265,3 +265,16 @@ export function setTaskState(
   }
   return { ok: true, html: apply(html, edits), from };
 }
+
+/** Every task under the Suggested heading that is still open (for same-note duplicate checks). */
+export function suggestedItems(html: string): SuggestedItem[] {
+  const root = parse(html, { comment: true });
+  return root
+    .querySelectorAll('li')
+    .filter((li) => isTask(li) && !li.getAttribute('data-trilium-task-state') && isSuggestedName(sectionOf(root, li)))
+    .filter((li) => !ownChecked(li))
+    .map((li) => itemFacts(html, li));
+}
+
+const ownChecked = (li: HTMLElement) =>
+  elements(li).find((c) => c.tagName === 'LABEL')?.querySelector('input[type=checkbox]')?.hasAttribute('checked') ?? false;
