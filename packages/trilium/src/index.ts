@@ -7,3 +7,7 @@ export type { TriliumDoc, JournalLoad } from './journal.js';
 export { TRILIUM_CONFIG } from './config.js';
 export { openTasks } from './open.js';
 export type { OpenTask } from './open.js';
+export { htmlToMarkdownWithIds } from './markdown.js';
+export type { MarkdownWithIds } from './markdown.js';
+export { dayLabel, inspectItem, markRescheduled, insertCopy, hasCopy, newListItemId } from './forward-html.js';
+export type { ItemProblem, MarkOptions, CopyOptions } from './forward-html.js';

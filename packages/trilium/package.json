@@ -13,6 +13,7 @@
   "dependencies": {
     "@caius/index": "workspace:*",
     "@caius/resolve": "workspace:*",
+    "node-html-parser": "9.0.5",
     "turndown": "7.2.0"
   },
   "devDependencies": {
