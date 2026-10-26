@@ -58,8 +58,24 @@ The brief reports; Caius owns the list.
 - **No duplicates.** The brief doesn't suggest something already open anywhere in the Journal with the same link or Jira key, or something Shawn dismissed before.
 - **The plan comes from Caius.** The brief reads the day's list in order ("your first three are…"), the capacity, and the overdue count, instead of building its own plan table or Top 3.
 
-## Still open
+## Decisions (2026-10-26)
 
-- Whether the Important **heading** (used in the August month note for time-sensitive items) should count as critical too, or only the Important block.
-- How a week or month note is laid out, and whether Recharge gets a standing slot there.
-- Where `dismiss` remembers what was dismissed, so the brief doesn't suggest it again (a label on the day note is the obvious place).
+These settled the questions this note first left open.
+
+- **Critical is the block only.** The old "Important" **heading** is an ordinary group. Only the Important block (`<aside class="admonition important">`) marks a task critical.
+- **Week and month notes follow the day pattern**: critical block at the top, tasks in priority order under headers, Suggested last. Where the day rules don't carry over:
+  - `caius day --week` / `--month` return the same JSON as a day. `top3` is simply the first three live tasks after the critical block; read it as "the head of the list" for a longer period.
+  - Capacity targets are per period: 180 to 240 minutes for a day, 720 to 900 (12 to 15 hours) for a week, none for a month (the JSON gives `target: null`; the month is a committed set, not a schedule).
+  - Slot headers (Morning / Afternoon / Evening) make little sense above a day, but nothing forbids them; headers are whatever the note has.
+  - Recharge gets no enforced slot. The week is where "one Recharge item a week" lives, but Caius only reads and writes the header; it does not require it.
+  - `add --week` / `--month` create the note through the calendar endpoint if it is missing, like a day.
+- **Dismissals are a label on the note.** `dismiss` adds a repeated label `#caiusDismissed=<key>` to the day (or week or month) note it dismissed from. The key is the Jira key if there is one, else the source URL (fragment and trailing slash dropped), else a 12-character hash of the normalised text. `add` refuses a suggestion whose key is dismissed on that note. The memory is per note: tomorrow's note has no label, so a caller that must not re-suggest across days reads `dismissed` from recent days (`caius day` returns it) or relies on the Journal-wide duplicate check for anything still open.
+
+### Calls the design left to the build
+
+- A task with live sub-items counts toward capacity through its sub-items, not twice. Unestimated live tasks count 30 minutes each.
+- The `[…]` placeholder is replaced by the first real task added to a day, whichever section it lands in. Filling only Suggested leaves the placeholder alone, since the day is still untouched for planning.
+- New headers are created above Suggested, one level under the template's lone `Tasks` title, else at the level already in use. Suggested is created last if missing; Caius never reorders a Suggested section that someone has put elsewhere.
+- Duplicate checks compare against live tasks across the Journal, plus open Suggested items on the same note. Suggested items on other notes don't count, so a stale suggestion cannot block a source forever.
+- Bare Jira keys in task text are recognised only for the projects ZAP, ZIS, SUR and CM (`JIRA_PROJECTS` in `keys.ts`), so `UTF-8` is not a key. A `--source` key of any project is accepted, and any `/browse/KEY` link counts.
+- `drop` cancels the task's still-live sub-items with it; `done` touches only the item.
