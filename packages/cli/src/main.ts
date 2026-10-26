@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Thin argv/console wrapper around ./cli.ts (all logic lives there, tested).
 
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serveCaius } from '@caius/api';
-import { parseArgs, runScan, runTriliumOpen, runTriliumScan } from './cli.js';
+import { parseArgs, runScan, runTriliumForward, runTriliumOpen, runTriliumScan } from './cli.js';
 
 const parsed = parseArgs(process.argv.slice(2));
 if ('error' in parsed) {
@@ -22,6 +23,10 @@ if (parsed.command === 'scan') {
 } else if (parsed.command === 'open-trilium') {
   const { output, exitCode } = await runTriliumOpen(parsed, process.env.TRILIUM_ETAPI_TOKEN);
   // Exit only after the JSON has flushed: process.exit() truncates large output to a pipe.
+  process.stdout.write(`${output}\n`, () => process.exit(exitCode));
+} else if (parsed.command === 'forward') {
+  const readBatch = async (source: string) => readFileSync(source === '-' ? 0 : source, 'utf8');
+  const { output, exitCode } = await runTriliumForward(parsed, process.env.TRILIUM_ETAPI_TOKEN, readBatch);
   process.stdout.write(`${output}\n`, () => process.exit(exitCode));
 } else {
   const server = await serveCaius({ root: resolve(parsed.vault), port: parsed.port });

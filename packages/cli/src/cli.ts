@@ -1,5 +1,5 @@
-// `caius scan <vault> [--db <path>]`, `caius scan-trilium <url> [--db <path>]` and
-// `caius open-trilium <url>`
+// `caius scan <vault> [--db <path>]`, `caius scan-trilium <url> [--db <path>]`,
+// `caius open-trilium <url>` and `caius forward <url> …`
 // — orchestration, kept free of process I/O
 // so it is directly testable. main.ts is the thin argv/console wrapper.
 
@@ -7,7 +7,16 @@ import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { scanVault, scanDocs, writeIndex } from '@caius/index';
 import { DEFAULT_CONFIG } from '@caius/resolve';
-import { etapiClient, loadJournal, openTasks, TRILIUM_CONFIG, type Etapi } from '@caius/trilium';
+import {
+  etapiClient,
+  forwardTasks,
+  loadJournal,
+  openTasks,
+  TRILIUM_CONFIG,
+  type Etapi,
+  type ForwardRequest,
+  type ForwardResult,
+} from '@caius/trilium';
 import { formatReport } from './report.js';
 
 export interface ScanArgs {
@@ -27,6 +36,18 @@ export interface TriliumOpenArgs {
   url: string;
 }
 
+export interface TriliumForwardArgs {
+  command: 'forward';
+  url: string;
+  /** One item from --note/--item/--to; null when --batch is used. */
+  item: ForwardRequest | null;
+  /** File path, or '-' for stdin, holding a JSON list of {noteId, listItemId, to}. */
+  batch: string | null;
+  dryRun: boolean;
+  /** Dry run only: include each note's full before/after HTML instead of a diff summary. */
+  html: boolean;
+}
+
 export interface ServeArgs {
   command: 'serve';
   vault: string;
@@ -40,15 +61,21 @@ export interface ParseError {
 const DEFAULT_DB = 'caius.db';
 const DEFAULT_PORT = 7777;
 const USAGE =
-  'usage: caius scan <vault> [--db <path>]  |  caius scan-trilium <url> [--db <path>]  |  caius open-trilium <url>  |  caius serve <vault> [--port <n>]';
+  'usage: caius scan <vault> [--db <path>]  |  caius scan-trilium <url> [--db <path>]  |  caius open-trilium <url>  |  ' +
+  'caius forward <url> (--note <id> --item <listItemId> --to YYYY-MM-DD | --batch <file|->) [--dry-run [--html]]  |  caius serve <vault> [--port <n>]';
 
-export function parseArgs(argv: string[]): ScanArgs | TriliumScanArgs | TriliumOpenArgs | ServeArgs | ParseError {
+const FORWARD_USAGE = 'forward needs --note <id> --item <listItemId> --to YYYY-MM-DD, or --batch <file|->';
+
+export function parseArgs(
+  argv: string[],
+): ScanArgs | TriliumScanArgs | TriliumOpenArgs | TriliumForwardArgs | ServeArgs | ParseError {
   const [command, ...rest] = argv;
   if (!command) return { error: USAGE };
-  const commands = ['scan', 'scan-trilium', 'open-trilium', 'serve'];
+  const commands = ['scan', 'scan-trilium', 'open-trilium', 'forward', 'serve'];
   if (!commands.includes(command)) {
     return { error: `unknown command "${command}" (expected: ${commands.join(' | ')})` };
   }
+  if (command === 'forward') return parseForward(rest);
 
   let vault: string | undefined;
   let db = DEFAULT_DB;
@@ -75,6 +102,35 @@ export function parseArgs(argv: string[]): ScanArgs | TriliumScanArgs | TriliumO
   }
   if (!vault) return { error: `${command} requires a vault path` };
   return command === 'scan' ? { command: 'scan', vault, db } : { command: 'serve', vault, port };
+}
+
+function parseForward(rest: string[]): TriliumForwardArgs | ParseError {
+  let url: string | undefined;
+  const v: { note?: string; item?: string; to?: string; batch?: string } = {};
+  let dryRun = false;
+  let html = false;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    const key = a === '--note' ? 'note' : a === '--item' ? 'item' : a === '--to' ? 'to' : a === '--batch' ? 'batch' : null;
+    if (key) {
+      const val = rest[++i];
+      if (!val) return { error: `${a} requires a value` };
+      v[key] = val;
+    } else if (a === '--dry-run') dryRun = true;
+    else if (a === '--html') html = true;
+    else if (!url && !a.startsWith('--')) url = a;
+    else return { error: `unexpected argument "${a}"` };
+  }
+  if (!url) return { error: 'forward requires a Trilium URL' };
+  if (html && !dryRun) return { error: '--html only applies with --dry-run' };
+  const single = v.note !== undefined || v.item !== undefined || v.to !== undefined;
+  if (v.batch !== undefined) {
+    if (single) return { error: '--batch cannot be combined with --note/--item/--to' };
+    return { command: 'forward', url, item: null, batch: v.batch, dryRun, html };
+  }
+  if (!v.note || !v.item || !v.to) return { error: FORWARD_USAGE };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.to)) return { error: '--to must be YYYY-MM-DD' };
+  return { command: 'forward', url, item: { noteId: v.note, listItemId: v.item, to: v.to }, batch: null, dryRun, html };
 }
 
 export function runScan(
@@ -133,4 +189,55 @@ export async function runTriliumOpen(
   const result = scanDocs(load.docs, TRILIUM_CONFIG, now);
   const output = { scanned: now.toISOString(), tasks: openTasks(load.docs, result) };
   return { output: JSON.stringify(output, null, 2), exitCode: 0 };
+}
+
+/** What differs between two HTML strings: the tags/text between their common head and tail. */
+export function diffSummary(before: string, after: string): { removed: string; added: string } {
+  const a = before.split(/(?=<)/);
+  const b = after.split(/(?=<)/);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return { removed: a.slice(head, a.length - tail).join(''), added: b.slice(head, b.length - tail).join('') };
+}
+
+/**
+ * Forward tasks between Trilium day notes. One JSON result per item; with
+ * `dryRun` nothing is written and each note's change is shown as a diff summary
+ * (or full before/after HTML with `html`). Exit 1 if any item failed.
+ * `readBatch` supplies the batch JSON text (file or stdin); `api` is injectable.
+ */
+export async function runTriliumForward(
+  args: Pick<TriliumForwardArgs, 'url' | 'item' | 'batch' | 'dryRun' | 'html'>,
+  token: string | undefined,
+  readBatch: (source: string) => Promise<string>,
+  api?: Etapi,
+): Promise<{ output: string; exitCode: number }> {
+  if (!api && !token) return { output: 'TRILIUM_ETAPI_TOKEN is not set', exitCode: 2 };
+  let requests: ForwardRequest[];
+  if (args.item) requests = [args.item];
+  else {
+    try {
+      const parsed: unknown = JSON.parse(await readBatch(args.batch ?? '-'));
+      if (!Array.isArray(parsed)) throw new Error('expected a JSON list');
+      requests = parsed as ForwardRequest[];
+    } catch (e) {
+      return { output: `bad batch input: ${e instanceof Error ? e.message : String(e)}`, exitCode: 2 };
+    }
+  }
+  const results = await forwardTasks(api ?? etapiClient(args.url, token!), requests, { dryRun: args.dryRun });
+  const shown = results.map((r) => presentResult(r, args.html));
+  return { output: JSON.stringify(shown, null, 2), exitCode: results.some((r) => r.status === 'failed') ? 1 : 0 };
+}
+
+function presentResult(r: ForwardResult, html: boolean): unknown {
+  if (r.status !== 'moved' || !r.changes) return r;
+  const changes = r.changes.map((c) => {
+    if (c.before === undefined || c.after === undefined) return c;
+    if (html) return c;
+    const { before, after, ...rest } = c;
+    return { ...rest, ...(c.unchanged ? {} : diffSummary(before, after)) };
+  });
+  return { ...r, changes };
 }
