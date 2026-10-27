@@ -30,7 +30,7 @@ It reaches notes only through a `NoteStore` interface, which is today's `PlanEta
 ### `apps/server/src/services/caius/` (fork): the server side
 
 - `store.ts` implements `NoteStore` directly on becca and the calendar service, with no HTTP calls.
-- `tools.ts` is the `caius` tool registry, registered with `registerToolRegistryLoader` (`packages/trilium-core/src/services/llm/tools/registration.ts`). That puts it on `/mcp` and in the AI assistant. Writes set `mutates: true`, so each call runs in `sql.transactional`.
+- `tools.ts` is the `caius` tool registry, registered with `registerToolRegistryLoader` (`packages/trilium-core/src/services/llm/tools/registration.ts`). That puts it on `/mcp` and in the AI assistant. The tool layer used to accept only synchronous tools. It now also takes tools declared `async: true`, which MCP and the chat pipeline await. A mutating async tool runs in `sql.transactionalAsync`, and the store's own per-call `sql.transactional` nests inside it as a savepoint, so a failed call rolls back as a whole. The becca store never yields to the event loop (only microtasks), so no other request can run between a planning function's re-read and its write. Keep it that way: no real I/O in `store.ts`.
 - Internal routes, `/api/caius/*`, for the client. They call the same service functions as the tools.
 - **Defensive loading.** The loader and every route catch errors. A failure logs its cause and switches Caius off (routes return `503 caius_unavailable`). Trilium, `/mcp` and the other tools must keep working.
 
@@ -41,7 +41,18 @@ It reaches notes only through a `NoteStore` interface, which is today's `PlanEta
 
 ### The write rule
 
-Every Caius write happens on the server. Before acting on the open note, the client flushes the editor's pending save. The server then reads, transforms and writes in one transaction, and Trilium's normal entity sync reloads the editor. Caius logic is never re-implemented against CKEditor's model. The client sends the note version it last saw, and the server refuses (`edited`, "note changed, refresh") if the note has changed since. This keeps today's edit guard and closes its race.
+Every Caius write happens on the server, and Caius logic is never re-implemented against CKEditor's model. Spike A (2026-10-27) found the first version of this rule unsafe. For an action started from the client on a note open in the editor, the steps are:
+
+1. **Lock and flush.** Put the editor in read-only mode (`enableReadOnlyMode("caius-write")`), then await its save. `saveNoteDetailNow` must be made awaitable first: today `EditableText.tsx:254-257` returns before the save is sent.
+2. **Write with a version.** The client sends the note's `blobId`. Inside the transaction, the server compares it with `becca.notes[id].blobId` and returns 409 on a mismatch; the client then flushes again and retries. Without this, an editor save already in flight silently overwrites the Caius write: the client save path, `PUT /api/notes/:id/data`, has no version check.
+3. **Reload, then unlock.** Trilium's entity sync reloads the editor (about 30–60 ms locally), then the client leaves read-only mode. Keystrokes during the gap would otherwise be lost or land at the top of the note.
+4. **Keep the caret.** Fork change: `onContentChange` (`EditableText.tsx:75-82`) saves and restores the model selection when the reloaded note is the same note. Today every reload moves the caret to the start of the document.
+
+Writes not started from the open editor (MCP, the Plan tab, another device) still race someone typing in that note, as Trilium sync does today. That's accepted.
+
+**Ids.** CKEditor keeps any `data-list-item-id` it's given, but invents a random one for an item without (`@ckeditor/ckeditor5-list` upcast), and for a note without headings it may be different on every load. So Caius assigns ids on the server, in the same format (`e` + 32 hex), to every todo `<li>` that lacks one, in the same write. Caius must also treat an id as changeable: pasted items get new ids. A one-off backfill covers the 87 older Journal tasks without ids. It writes to the live Journal, so it runs only with Shawn's go-ahead.
+
+**Known echo.** Opening a note with headings saves it, because the table of contents writes `tocId` into the editor model (upstream code). So every Caius write to an open day note is followed by an echo save from the client. It's harmless; fixing it upstream is optional.
 
 ## Tools (`caius` registry)
 
@@ -81,7 +92,9 @@ These appear on a todo item in a Journal note (a day, week or month note, or a c
 
 The menu is built per click, as `buildAiActionsMenuItem` is in `apps/client/src/menus/text_editor_context_menu.ts`, and shows only the actions that apply. The same actions are also registered as Trilium commands with no default keys, so they can be bound in shortcut settings.
 
-On mobile, a Task button appears in the mobile toolbar (next to the pinned list controls) when the cursor is in a task, and opens the same actions as a sheet.
+**Right-click, browser and Electron.** Shawn uses both. Electron replaces the right-click menu everywhere, so its menu already opens on a bare caret. The browser's `setupContextMenu` (`note_context_menu.ts`) opens Trilium's menu only when text is selected under the pointer. Both build their items in the same function, so the Task submenu is added there once, and the browser gate gets one exception: a right-click on a todo item always opens Trilium's menu (you lose the browser's native menu, and its spellcheck suggestions, on task lines only).
+
+**Mobile.** Shawn's phone uses the server's mobile web layout in a browser, not the Capacitor app, so the server routes are reachable. There's no right-click path on mobile. A Task button is pinned to the front of the mobile editor toolbar while the cursor is in a todo item. It extends `list_context_toolbar.ts` (commit `b4f06c88e9`) with a todo-only check: `listType === "todo"`, because bulleted items carry `listItemId` too. It opens the same `MenuItem[]` through `ContextMenu`, which already shows as a bottom sheet on mobile, with drill-in submenus. In the Capacitor build, which has no server routes, the button is hidden.
 
 Tasks whose `<li>` has no `data-list-item-id` (older notes) can't be targeted. If saving through the editor writes ids (spike 2), "save first, then act" fixes them. Otherwise the action is greyed out with a reason.
 
