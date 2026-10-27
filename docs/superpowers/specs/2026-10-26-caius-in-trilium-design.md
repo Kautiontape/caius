@@ -30,7 +30,12 @@ It reaches notes only through a `NoteStore` interface, which is today's `PlanEta
 ### `apps/server/src/services/caius/` (fork): the server side
 
 - `store.ts` implements `NoteStore` directly on becca and the calendar service, with no HTTP calls.
-- `tools.ts` is the `caius` tool registry, registered with `registerToolRegistryLoader` (`packages/trilium-core/src/services/llm/tools/registration.ts`). That puts it on `/mcp` and in the AI assistant. The tool layer used to accept only synchronous tools. It now also takes tools declared `async: true`, which MCP and the chat pipeline await. A mutating async tool runs in `sql.transactionalAsync`, and the store's own per-call `sql.transactional` nests inside it as a savepoint, so a failed call rolls back as a whole. The becca store never yields to the event loop (only microtasks), so no other request can run between a planning function's re-read and its write. Keep it that way: no real I/O in `store.ts`.
+- `tools.ts` is the `caius` tool registry, registered with `registerToolRegistryLoader` (`packages/trilium-core/src/services/llm/tools/registration.ts`). That puts it on `/mcp` and in the AI assistant. The tool layer used to accept only synchronous tools. It now also takes tools declared `async: true`, which MCP and the chat pipeline await. Async tools manage their own transactions: there's no outer transaction around a call. The step 2 quality review showed that an outer `transactionalAsync` breaks when an MCP batch or parallel tool calls start in the same tick, and that a failed nested write can hide earlier committed writes from open editors. So:
+- **Every store write is its own `sql.transactional`.**
+- **The edit guard is a compare-and-swap.** `putContent(noteId, html, expected)` compares and writes in one synchronous transaction, and a mismatch becomes the existing `edited` skip. It doesn't rely on the store never yielding.
+- **One process-wide lock serializes every Caius call** (tools and routes), each keeping its own CLS context.
+- **A batch that fails partway commits what succeeded.** Target-first ordering and idempotent re-runs cover the rest.
+- **Known, upstream:** `putContent` fires Trilium's detached `asyncPostProcessContent`, which can rewrite a note after downloading link-preview images (only for `link-embed`/`link-mention` markup). ETAPI does the same.
 - Internal routes, `/api/caius/*`, for the client. They call the same service functions as the tools.
 - **Defensive loading.** The loader and every route catch errors. A failure logs its cause and switches Caius off (routes return `503 caius_unavailable`). Trilium, `/mcp` and the other tools must keep working.
 
