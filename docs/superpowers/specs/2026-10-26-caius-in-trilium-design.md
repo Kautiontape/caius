@@ -101,7 +101,7 @@ Each step is its own PR to `ktn` (CI builds and deploys it).
    1. Does the open editor reload cleanly after a server-side write to its note?
    2. Does saving through the editor add `data-list-item-id` to older items?
    3. Can the mobile toolbar tell the cursor is inside a todo item?
-1. **`packages/caius`**: the library moves in and its tests pass.
+1. **`packages/caius`**: the library moves in and its tests pass. It is a plain copy from this branch, with no git history and no changes. Every change after that (the `NoteStore` rename, week and month forwarding, `caius_set_state`) is made in the fork only; nothing is changed here first and ported later.
 2. **Server store, tool registry and skill sheet.** MCP works, and the brief writes its suggestions with `caius_add` into the Suggested section.
 3. **Right-click Task submenu** (desktop).
 4. **Plan tab.**
